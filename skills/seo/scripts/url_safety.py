@@ -401,7 +401,7 @@ def normalize_hostname(hostname: str) -> str:
         raise URLSafetyError("Empty hostname")
 
     h = hostname.lower().strip()
-    # Strip a single trailing dot — FQDN form is semantically identical to
+    # Strip a single trailing dot: FQDN form is semantically identical to
     # the bare form for the purposes of resolution and policy.
     if h.endswith(".") and not h.endswith(".."):
         h = h[:-1]
@@ -435,7 +435,7 @@ def validate_url(url: str) -> bool:
         - Normalization itself fails (malformed obfuscated input)
     Returns True for any other well-formed http(s) URL with a
     public-looking hostname. Use ``validate_url_strict`` whenever the
-    caller will open a socket — only the strict form catches a DNS
+    caller will open a socket; only the strict form catches a DNS
     record that resolves to a non-public IP at connect time.
     """
     try:
@@ -458,7 +458,7 @@ def validate_url(url: str) -> bool:
     try:
         ipaddress.ip_address(hostname)
     except ValueError:
-        return True  # Hostname is a name, not a literal — OK at parse time.
+        return True  # Hostname is a name, not a literal: OK at parse time.
     if is_safe_ip(hostname):
         return True
     return allowlisted and _is_allowlistable_ip(hostname)
@@ -657,7 +657,7 @@ def _pin_dns(
     only to ``pinned_ip``, AND every other hostname looked up during the
     pinned scope has its resolved IPs validated against
     :func:`is_safe_ip`. Non-public resolutions raise ``socket.gaierror``,
-    which ``requests`` surfaces as ``ConnectionError`` — the caller's
+    which ``requests`` surfaces as ``ConnectionError``: the caller's
     existing error path.
 
     ``exempt_hosts`` are resolved by the real resolver without the
@@ -781,6 +781,163 @@ DEFAULT_REQUEST_HEADERS = {
 }
 
 
+_CONTENT_TYPE_CHARSET_RE = re.compile(r"charset\s*=\s*['\"]?([^;,'\"\s>]+)", re.IGNORECASE)
+_META_CHARSET_RE = re.compile(
+    r"<meta[^>]+charset\s*=\s*['\"]?([^;,'\"\s/>]+)",
+    re.IGNORECASE,
+)
+_BOMS = (
+    (b"\xef\xbb\xbf", "utf-8-sig"),
+    (b"\xff\xfe", "utf-16-le"),
+    (b"\xfe\xff", "utf-16-be"),
+)
+
+
+def _decode_bytes(raw: bytes, encoding: str) -> str:
+    try:
+        return raw.decode(encoding, errors="replace")
+    except LookupError:
+        return raw.decode("utf-8", errors="replace")
+
+
+def _extract_charset_from_content_type(content_type: str) -> str | None:
+    match = _CONTENT_TYPE_CHARSET_RE.search(content_type or "")
+    return match.group(1).strip() if match else None
+
+
+def _extract_meta_charset(raw: bytes) -> str | None:
+    head = raw[:4096].decode("ascii", errors="ignore")
+    match = _META_CHARSET_RE.search(head)
+    return match.group(1).strip() if match else None
+
+
+def decode_response_text(response) -> str:
+    """Decode a response body deterministically: BOM, then the Content-Type
+    charset, then ``<meta charset>``, then UTF-8.
+
+    Use this instead of ``response.text``. ``requests`` falls back to
+    ISO-8859-1 for text/* responses without a charset, which garbles UTF-8
+    pages (issue #314). Reading ``response.content`` consumes a streamed body,
+    so streamed callers should decode the bytes they already read.
+    """
+    content_type = response.headers.get("Content-Type", "") if response.headers else ""
+    return decode_body(response.content or b"", content_type)
+
+
+def decode_body(raw: bytes, content_type: str = "") -> str:
+    """Decode already-read bytes with the same rules as ``decode_response_text``.
+
+    For streamed responses, whose ``.content`` must not be read again.
+    """
+    raw = raw or b""
+    for marker, encoding in _BOMS:
+        if raw.startswith(marker):
+            return _decode_bytes(raw[len(marker):], encoding.replace("-sig", ""))
+
+    charset = _extract_charset_from_content_type(content_type)
+    if charset:
+        return _decode_bytes(raw, charset)
+
+    charset = _extract_meta_charset(raw)
+    if charset:
+        return _decode_bytes(raw, charset)
+
+    return raw.decode("utf-8", errors="replace")
+
+
+# Largest page body read, counted after decompression. Real HTML pages are
+# far smaller; the cap stops a decompression bomb or an endless stream.
+MAX_PAGE_BYTES = 10 * 1024 * 1024
+
+# A redirect's own body is never used, but requests reads it in full before
+# it follows Location. This much is read; the rest is dropped unread.
+MAX_REDIRECT_BODY_BYTES = 64 * 1024
+
+
+def read_bounded(response, max_bytes: int) -> tuple[bytes, bool]:
+    """Read a ``stream=True`` response body, stopping past ``max_bytes``.
+
+    Counts bytes after decompression, so a small gzip body that inflates
+    without bound (a decompression bomb) is cut off. Returns the bytes read
+    before the chunk that crossed the cap, and whether the cap was hit.
+    Decode the result with :func:`decode_body`, not ``response.content``.
+    """
+    chunks = []
+    size = 0
+    too_large = False
+    for chunk in response.iter_content(chunk_size=65536):
+        if not chunk:
+            continue
+        size += len(chunk)
+        if size > max_bytes:
+            too_large = True
+            break
+        chunks.append(chunk)
+    return b"".join(chunks), too_large
+
+
+# Deepest JSON nesting a fetched document may have. Real discovery and
+# profile documents stay under 20 levels. From Python 3.14 the json module's
+# recursion limit follows the C stack size, so a 100k-deep document may parse
+# on one machine and raise on another; check depth first for one answer.
+MAX_JSON_DEPTH = 256
+
+# The closing quote is optional so an unterminated string ends the scan in one
+# pass; requiring it made hostile input like '"\\' * n take quadratic time.
+_JSON_DEPTH_TOKEN_RE = re.compile(r'"(?:[^"\\]|\\[\s\S])*"?|[\[\]{}]')
+
+
+def json_depth_exceeds(text: str, max_depth: int = MAX_JSON_DEPTH) -> bool:
+    """Return True when ``text`` nests arrays or objects past ``max_depth``.
+
+    Brackets inside JSON strings are skipped. The scan does not validate the
+    document; call it before ``json.loads`` and treat True as a finding.
+    """
+    depth = 0
+    for match in _JSON_DEPTH_TOKEN_RE.finditer(text):
+        token = match.group()
+        if token in "[{":
+            depth += 1
+            if depth > max_depth:
+                return True
+        elif token in "]}":
+            depth -= 1
+    return False
+
+
+def _bound_redirect_body(response, *args, **kwargs):  # type: ignore[no-untyped-def]
+    """``response`` hook: read at most MAX_REDIRECT_BODY_BYTES of a 3xx body.
+
+    requests runs response hooks before it follows a redirect, and following
+    one reads the whole body (``resp.content``), decompressed and unbounded.
+    Filling the body here from a capped read means a redirect that carries a
+    decompression bomb is cut off; the connection is then closed rather than
+    drained. Non-redirect responses are left untouched.
+    """
+    if not response.is_redirect or response._content is not False:
+        return response
+    try:
+        body, _too_large = read_bounded(response, MAX_REDIRECT_BODY_BYTES)
+    except (requests.RequestException, RuntimeError):
+        body = b""
+    if response.raw is not None:
+        response.raw.close()
+    response._content = body
+    response._content_consumed = True
+    return response
+
+
+def _with_redirect_body_cap(kwargs: dict) -> dict:
+    """Put :func:`_bound_redirect_body` first in the call's response hooks."""
+    hooks = dict(kwargs.get("hooks") or {})
+    existing = hooks.get("response") or []
+    if callable(existing):
+        existing = [existing]
+    hooks["response"] = [_bound_redirect_body, *existing]
+    kwargs["hooks"] = hooks
+    return kwargs
+
+
 def _with_default_headers(kwargs: dict) -> dict:
     """Fill in DEFAULT_REQUEST_HEADERS for header keys the caller did not set."""
     headers = dict(DEFAULT_REQUEST_HEADERS)
@@ -807,7 +964,7 @@ def safe_requests_get(
     parsed = urlparse(norm_url)
     port = parsed.port or (443 if parsed.scheme == "https" else 80)
     assert parsed.hostname is not None  # validate_url_strict guarantees this
-    kwargs = _with_default_headers(kwargs)
+    kwargs = _with_redirect_body_cap(_with_default_headers(kwargs))
     exempt = _validated_proxy_hosts(norm_url, kwargs.get("proxies"))
     with _pin_dns(parsed.hostname, pinned_ip, port, exempt_hosts=exempt):
         return requests.get(norm_url, timeout=timeout, **kwargs)
@@ -849,6 +1006,9 @@ def safe_requests_session(url: str) -> Iterator[requests.Session]:
     port = parsed.port or (443 if parsed.scheme == "https" else 80)
     assert parsed.hostname is not None
     session = requests.Session()
+    # Session hooks apply to every request made on it, including each
+    # redirect hop, unless a request passes its own response hooks.
+    session.hooks["response"].append(_bound_redirect_body)
     exempt = _validated_proxy_hosts(norm_url, session.proxies)
     with _pin_dns(parsed.hostname, pinned_ip, port, exempt_hosts=exempt):
         try:
@@ -891,7 +1051,7 @@ def make_safe_playwright_route_handler(
 
             parsed = urlparse(request.url)
             if parsed.scheme not in ("http", "https"):
-                # data:, blob:, chrome-extension:, etc. — no DNS involved.
+                # data:, blob:, chrome-extension:, etc.: no DNS involved.
                 route.continue_()
                 return
             host = parsed.hostname
@@ -936,6 +1096,45 @@ def make_safe_playwright_route_handler(
                 pass
 
     return handler
+
+
+def new_guarded_context(browser, route_handler, **context_kwargs):  # type: ignore[no-untyped-def]
+    """
+    Create a Playwright browser context with the SSRF guard on every page.
+
+    ``page.route()`` does not see WebSocket traffic or requests a service
+    worker makes, so page JavaScript could still reach loopback or LAN
+    hosts through them. This context:
+
+    * blocks service worker registration (``service_workers="block"``),
+      so every request stays visible to the route handler;
+    * routes every request of every page, popups included, through
+      ``route_handler`` (a page-level route still takes precedence);
+    * routes every WebSocket to a handler that never calls
+      ``connect_to_server()``, so Playwright mocks the socket and no
+      connection ever reaches a server (Playwright 1.48+). The handler
+      must not call ``ws.close()``: in the sync API that deadlocks the
+      navigation.
+
+    Args:
+        browser: a Playwright ``Browser``.
+        route_handler: the callback from
+            :func:`make_safe_playwright_route_handler`.
+        **context_kwargs: passed to ``browser.new_context()`` (viewport,
+            user_agent, and so on).
+
+    Returns:
+        The new ``BrowserContext``.
+    """
+    context = browser.new_context(service_workers="block", **context_kwargs)
+    context.route("**/*", route_handler)
+    context.route_web_socket("**/*", _never_connect_web_socket)
+    return context
+
+
+def _never_connect_web_socket(ws) -> None:  # type: ignore[no-untyped-def]
+    """Leave the routed WebSocket mocked: it is never connected to a server."""
+    return None
 
 
 def _cli() -> None:

@@ -11,7 +11,7 @@ metadata:
 
 > **Quick Ref:** Find orphaned code after refactors or for ongoing hygiene. Output: `.agents/research/YYYY-MM-DD-dead-code-*.md`
 
-**YOU MUST EXECUTE THIS WORKFLOW. Do not just describe it.**
+Run this workflow against the project's code and report the findings. A description of the workflow is not the deliverable.
 
 **Required output:** Every finding MUST include Urgency, Risk, ROI, and Blast Radius ratings using the Issue Rating Table format. Do not omit these ratings.
 

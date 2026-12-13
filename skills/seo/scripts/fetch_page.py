@@ -19,7 +19,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
 import sys
 from typing import Optional
 
@@ -35,10 +34,14 @@ if _SCRIPTS_DIR not in sys.path:
 from url_safety import (  # noqa: E402
     DEFAULT_REQUEST_HEADERS,
     URLSafetyError,
+    decode_body,
+    decode_response_text,
+    read_bounded,
     safe_requests_session,
     validate_url_strict,
 )
 from url_safety import DEFAULT_USER_AGENT as DEFAULT_USER_AGENT  # noqa: E402,F401
+from url_safety import MAX_PAGE_BYTES as _MAX_PAGE_BYTES  # noqa: E402
 
 # DEFAULT_USER_AGENT and the header block now live in url_safety, the lower
 # layer that both this script and the safe_requests_* helpers go through, so
@@ -59,53 +62,12 @@ GOOGLEBOT_USER_AGENT = (
 # English variant, which corrupts hreflang and international audits.
 DEFAULT_HEADERS = dict(DEFAULT_REQUEST_HEADERS)
 
-_CONTENT_TYPE_CHARSET_RE = re.compile(r"charset\s*=\s*['\"]?([^;,'\"\s>]+)", re.IGNORECASE)
-_META_CHARSET_RE = re.compile(
-    r"<meta[^>]+charset\s*=\s*['\"]?([^;,'\"\s/>]+)",
-    re.IGNORECASE,
-)
-_BOMS = (
-    (b"\xef\xbb\xbf", "utf-8-sig"),
-    (b"\xff\xfe", "utf-16-le"),
-    (b"\xfe\xff", "utf-16-be"),
-)
+# Response decoding lives in url_safety (decode_response_text) so every script
+# that fetches through the safe helpers decodes the same way (issue #314).
+_decode_response_content = decode_response_text
 
-
-def _decode_bytes(raw: bytes, encoding: str) -> str:
-    try:
-        return raw.decode(encoding, errors="replace")
-    except LookupError:
-        return raw.decode("utf-8", errors="replace")
-
-
-def _extract_charset_from_content_type(content_type: str) -> str | None:
-    match = _CONTENT_TYPE_CHARSET_RE.search(content_type or "")
-    return match.group(1).strip() if match else None
-
-
-def _extract_meta_charset(raw: bytes) -> str | None:
-    head = raw[:4096].decode("ascii", errors="ignore")
-    match = _META_CHARSET_RE.search(head)
-    return match.group(1).strip() if match else None
-
-
-def _decode_response_content(response) -> str:
-    """Decode HTTP bytes deterministically for stable SEO snapshots."""
-    raw = response.content or b""
-    for marker, encoding in _BOMS:
-        if raw.startswith(marker):
-            return _decode_bytes(raw, encoding)
-
-    content_type = response.headers.get("Content-Type", "") if response.headers else ""
-    charset = _extract_charset_from_content_type(content_type)
-    if charset:
-        return _decode_bytes(raw, charset)
-
-    charset = _extract_meta_charset(raw)
-    if charset:
-        return _decode_bytes(raw, charset)
-
-    return raw.decode("utf-8", errors="replace")
+# Largest body read, counted after decompression (shared with render_page).
+MAX_PAGE_BYTES = _MAX_PAGE_BYTES
 
 
 def fetch_page(
@@ -114,6 +76,7 @@ def fetch_page(
     follow_redirects: bool = True,
     max_redirects: int = 5,
     user_agent: Optional[str] = None,
+    max_bytes: int = MAX_PAGE_BYTES,
 ) -> dict:
     """
     Fetch a web page and return response details.
@@ -129,10 +92,13 @@ def fetch_page(
         follow_redirects: Whether to follow redirects
         max_redirects: Maximum number of redirects to follow
         user_agent: Override the default User-Agent
+        max_bytes: Stop reading the body past this many bytes (after
+            decompression); ``too_large`` is then True and ``content`` holds
+            the part read.
 
     Returns:
         Dictionary with url, status_code, content, headers, redirect_chain,
-        redirect_details, and error.
+        redirect_details, too_large, and error.
     """
     result: dict = {
         "url": url,
@@ -141,6 +107,7 @@ def fetch_page(
         "headers": {},
         "redirect_chain": [],
         "redirect_details": [],
+        "too_large": False,
         "error": None,
     }
 
@@ -168,11 +135,18 @@ def fetch_page(
                 headers=headers,
                 timeout=timeout,
                 allow_redirects=follow_redirects,
+                stream=True,
             )
+            # Streamed so the body is read under the cap, inside the pinned
+            # session; .content must not be read after this.
+            try:
+                raw, result["too_large"] = read_bounded(response, max_bytes)
+            finally:
+                response.close()
 
         result["url"] = response.url
         result["status_code"] = response.status_code
-        result["content"] = _decode_response_content(response)
+        result["content"] = decode_body(raw, response.headers.get("Content-Type", ""))
         result["headers"] = dict(response.headers)
 
         if response.history:
@@ -235,10 +209,15 @@ def _as_render_result(result: dict, *, mode_used: str) -> dict:
         "headers": result.get("headers", {}),
         "redirect_chain": redirect_chain,
         "console_errors": [],
-        "render_diagnostics": [],
+        "render_diagnostics": (
+            ["body exceeded the size cap; content holds the part read before it"]
+            if result.get("too_large")
+            else []
+        ),
         "render_engine": None,
         "render_ms": None,
         "mode_used": mode_used,
+        "too_large": bool(result.get("too_large")),
         "error": result.get("error"),
     }
 

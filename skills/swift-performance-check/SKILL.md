@@ -11,7 +11,7 @@ metadata:
 
 > **Quick Ref:** Automated performance scan for iOS/macOS apps. Output: `.agents/research/YYYY-MM-DD-performance-check.md`
 
-**YOU MUST EXECUTE THIS WORKFLOW. Do not just describe it.**
+Run this workflow against the project's code and report the findings. A description of the workflow is not the deliverable.
 
 All findings use the **Issue Rating Table** format. Do not use prose severity tags.
 

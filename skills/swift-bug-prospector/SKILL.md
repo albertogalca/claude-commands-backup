@@ -11,7 +11,7 @@ metadata:
 
 > **Quick Ref:** Find bugs that pattern-based scanners miss by analyzing _intent_, not syntax. Output: `.agents/research/YYYY-MM-DD-bug-prospector-*.md`
 
-**YOU MUST EXECUTE THIS WORKFLOW. Do not just describe it.**
+Run this workflow against the project's code and report the findings. A description of the workflow is not the deliverable.
 
 **Required output:** Every BUG finding MUST include Urgency, Risk, ROI, and Blast Radius ratings using the Issue Rating Table format. Do not omit these ratings.
 

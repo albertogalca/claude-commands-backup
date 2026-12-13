@@ -1,0 +1,18 @@
+{
+  "buyer": "EXAMPLE: someone who downloaded the app last night after a friend mentioned it, and has done one lesson",
+  "promise": "EXAMPLE: the App Store page said: hold a real conversation in Italian in 30 days",
+  "moment": "EXAMPLE: right after the first lesson is finished, when the app has just shown what they can already say",
+  "doubts": [
+    { "id": "worth-it", "kind": "price", "says": "EXAMPLE: 60 dollars for an app?", "answer": "EXAMPLE: what a year costs next to one evening class, with the source of the class price" },
+    { "id": "will-i-use-it", "kind": "fit", "says": "EXAMPLE: I always quit these after a week", "answer": "EXAMPLE: the plan built from their own answers: 10 minutes, the three days they picked" },
+    { "id": "trapped", "kind": "commitment", "says": "EXAMPLE: I'll forget to cancel and get charged", "answer": "EXAMPLE: the trial timeline with the reminder two days before" }
+  ],
+  "no": {
+    "close": "EXAMPLE: the screen closes and the free part of the app keeps working",
+    "second": null
+  },
+  "after": [
+    "EXAMPLE: a notification two days before the trial ends, with the date and the amount",
+    "EXAMPLE: cancel is in Settings, reachable from the account screen in two taps"
+  ]
+}

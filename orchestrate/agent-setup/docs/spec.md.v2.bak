@@ -1,0 +1,327 @@
+# Agent-first landing pages: definition
+
+State: decided with Alberto, team agrees. Second lap, after the niche. Read against `main` at `dffb650`, 2026-11-04. Nothing built.
+
+## The product now
+
+Criterio is for landing pages. A person connects their agent and leaves the first session with a landing built from their taste. Then every correction makes the next section and the next landing better.
+
+The loop:
+
+```
+connect -> project (new or existing) -> agent reads site and repo -> bring in the brand if one exists -> 4 questions -> references -> 2 heroes, pick one -> section by section -> check on a real URL -> comments -> fixes -> learnings
+```
+
+Done state for setup: a real hero in the person's project, and the full landing in the same session. Target for the hero is 10 minutes from connect. That number is a proposal, not a measurement.
+
+Why this can beat a pasted prompt: taste captured by picks, memory across sessions, and a check on the real page.
+
+## What exists today
+
+| Need | State | Where |
+| --- | --- | --- |
+| Remote MCP with OAuth | Done | `app/mcp/route.ts`, `lib/mcp/` |
+| Works in Claude, ChatGPT, Claude Code, Cursor by pasting the address | Done | `components/ConnectDialog.tsx` |
+| Agent asks 23 starting questions, one at a time | Done | `lib/playbook-questions.ts`, `answer_question` |
+| Answers reach every model pass | Done | `briefForModel`, `lib/brief.ts:85` |
+| Agent records learnings, shown in the MD | Done | `record_learning`, `project_system.learned`, max 50 |
+| Agent proposes decisions, team accepts | Done | `propose_decision` |
+| A version per meaningful change | Done | `lib/criterio-versions.ts` |
+| Form removed from the app | Mostly done | Brief panel unmounted. `ProjectStart` still asks what the project is |
+| Slop skill | Done, opt-in | `no-ai-slop` is a recommended skill of Voice, off unless switched on |
+
+Assets the niche makes more useful:
+
+| Asset | Use |
+| --- | --- |
+| `SECTIONS` in `lib/taxonomy.ts` (hero, features, pricing, testimonials, faq, footer...) | The landing's vocabulary, already tagged on references |
+| `PAGE_KINDS` in `lib/composition-core.ts` | Filter references to landing pages |
+| `withPage`, `extractDesign` (`lib/browser.ts`, `lib/design-extract.ts`) | Measure a real page |
+| `eval:criterio` | Already has a landing case and a planted-breach review case |
+| `skills/bring-brand` | Already measures with headless Chrome on the person's machine |
+
+## Gaps
+
+1. **No payoff in the setup.** It ends in a file. Nothing makes the agent build.
+2. **Asks what it could read.** Most of the 23 questions have answers on the site or in the repo.
+3. **`answer_question` forbids inference.** Answers have no source, so a read answer cannot be told from a stated one.
+4. **Taste comes from adjectives.** "Three words" gives generic input. Nothing captures a choice between two real versions.
+5. **No landing model.** The file has areas, not an ordered list of sections. A learning or comment cannot sit on "the hero".
+6. **Learnings do not reach the app's passes.** Only `lib/system/areas.ts` and `lib/criterio-md.ts` read `learned`.
+7. **Answers are write-only in the app.** `saveAnswer` has one caller, the MCP.
+8. **Proposals stall a solo setup.** They wait in the app while the person is in the agent.
+9. **Nothing brings a person back.** After export, the file can leave forever.
+10. **Agents cannot read comments,** and comments have no page anchor.
+11. **No one-step install.**
+12. **Pricing leaks.** `lib/plans.ts` meters AI actions and `lib/mcp/` counts no usage. Agent work costs nothing on the meter.
+13. **Positioning is stale.** `skills/README.md` and the marketing site describe a design system file, not landing pages.
+
+## Decisions
+
+### 1. Integration: one MCP, thin wrappers
+
+The remote MCP is the product. Each provider gets a wrapper with no logic of its own.
+
+| Step | What | Cost | When |
+| --- | --- | --- | --- |
+| 1 | Claude Code plugin: `.claude-plugin/` in the public repo with `.mcp.json`, the skills, and `/criterio:setup` | Small | Phase 3 |
+| 2 | Same bundle for Codex and Cursor. Manifests differ, so a build script writes each | Small, unverified | After 1 |
+| 3 | Anthropic connector directory | Review, privacy, test account | When the loop works |
+| 4 | ChatGPT app directory | Org verification, public domain, review | When the loop works |
+
+No per-provider tool. No ChatGPT widget UI. Directories come last: a listing sends people into whatever the loop is that day.
+
+### 2. Setup: read, ask 4, then show
+
+The agent asks in plain chat. Rejected: MCP elicitation. The server keeps no stream, and client support varies.
+
+**Read first.** `offer`, `current-site`, `product`, `markets`, `brand-material`, `competitors`, `platforms-stack` come from the site and repo. `a11y` defaults to AA.
+
+**Answers carry a source.** `answer_question` gains `source: "person" | "read"` and `from` (a URL or path). `brief.answers` stores both. The tool text changes: the agent may record what it read, marks it `read`, and never invents. The agent shows read answers once, as one list, and the person corrects them. A correction becomes `person`.
+
+**Ask 4:** `goal`, `audience`, `why-us`, `proof`. These need a person. The other questions stay available on demand.
+
+**Then references.** The agent asks for 3 landing pages the person likes and saves them with `add_reference`. With a current site, that counts as a reference too.
+
+**Then 2 heroes.** The agent builds two heroes with the same copy and different direction, in the repo, or as one HTML file in a chat with no repo. See decision 3.
+
+Entry points: prompt `setup_project`, plus a line in `INSTRUCTIONS` for clients that hide prompts. `start_setup` joins them in phase 6.
+
+Replace the `sections` question's fallback: if the person is not sure, the agent proposes the outline. Drop iOS, Android and print from `platforms-stack`.
+
+### 2a. Two doors, one project
+
+A project starts in the app or in the agent. Both write the same rows, so either door can finish what the other started.
+
+| Step | App | Agent |
+| --- | --- | --- |
+| New project | Create project | `create_project` |
+| About | `ProjectStart` step 1 | `about`, or the read `offer` answer |
+| References | `ProjectStart` step 2 | `add_reference` |
+| Brand | "Bring in an existing brand" | `bring_brand` |
+| Questions | Editable block in the file | `answer_question` |
+
+- `setup_project` is idempotent. It calls `list_projects` first, picks the project, and resumes from what is missing. It never repeats a step.
+- `create_project` text changes. Today it says "only when the person asks", which blocks a setup.
+- `ProjectStart` gains one quiet line: "Set up with your agent". It copies a prompt with the project's name. The form stays for people with no agent.
+- The agent gives the project link when it creates one.
+- **The setup can sit in many places.** With the person's yes, the agent adds one line to `AGENTS.md` or `CLAUDE.md` with the project's name. Other repos copy that line. Next session starts without asking which project.
+
+### 2b. Bring in the brand: detect, show, one question
+
+Runs after the read and before the questions, because a brand changes what the heroes may do.
+
+The agent looks for: a live site, a Tailwind or token file, fonts, logos in `public/`, and `DESIGN.md`, `criterio.md` or a brand guide. It then shows what it found, in one list, and asks one question: "Bring this in?". With nothing found, it asks nothing.
+
+One workflow in every client. Only the measure changes:
+
+| Source | Agent with a repo | Chat with no repo |
+| --- | --- | --- |
+| Public site | `measure_site` | `measure_site` |
+| localhost, a page behind a login | `skills/bring-brand` script, local Chrome | Person shares a screenshot, values marked inferred |
+| Repo tokens, logo, fonts | `scan-codebase.sh` | Person uploads |
+| Guide | Reads it | Person pastes it |
+
+**New tool `measure_site(url)`.** Read-only. Runs `extractDesign` on the server, with no model call, and reuses the stored result for a site measured before. Returns the tokens, the logo and screenshots as addresses, and the site's copy (`SiteCopy`). Sections are to add: I found no `sections` key in `lib/design-extract.ts`. The agent shows the values and calls `bring_brand` after the person's yes. Rejected: a site `url` on `bring_brand`, because it writes with nothing to show first.
+
+**One measure feeds the whole setup:** tokens to the brand, the sections to the draft outline, and the page's text to `offer`, `proof` and Voice as `read` answers.
+
+**Improve the skill, `skills/bring-brand`:**
+
+- `import_existing` already holds the portable workflow. Point it at `measure_site` and call it from `setup_project`, because web clients have no skills. The skill keeps only what needs a machine.
+- Use `measure_site` first. Local Chrome only for localhost and private pages, which removes `npm install` from the common path.
+- Make `DESIGN.md` optional. A setup must not add a 200-line file to a repo unless the person asks. Pass the values straight to `bring_brand`.
+- Replace "the presentation": that tab left the app. Say "the brand's values".
+- Give `extract-url.mjs` and `lib/design-extract.ts` the same output shape, so the mapping table in the skill serves both. They are two measures of the same thing today.
+
+- A site that is brought in also becomes `current-site`, so the project is a redesign, as in the modal.
+- **With a brand:** the 2 heroes keep the brand and differ in layout and density only.
+- **With an existing `criterio.md` in the repo:** the agent asks if it belongs to a Criterio project. If it does, connect. If not, bring it in as guidelines.
+- Values a person set by hand stay, as today.
+
+### 3. Taste: picks, not adjectives
+
+- Two versions must differ in substance: type, layout, density, tone. Never only colour.
+- The person picks and says why in a line.
+- The pick becomes `record_learning` with `section`. What was rejected and why goes in the same note.
+- The agent follows learnings at once.
+- A pick that settles an area also becomes `propose_decision`.
+- This keeps the rule that the team confirms decisions. Setup ends with one link: "N proposals wait for you", to the app. That closes gap 8 and gives a reason to open the app.
+- Repeat the pick at any section where the agent is unsure. Default is hero only.
+
+### 4. Landing model: one outline, closed vocabulary
+
+A landing is an ordered list of sections. Add to `project_system`:
+
+```ts
+interface LandingSection { id: string; kind: Section; job: string; proof?: string; cta?: string; refs: string[] }
+interface LandingOutline { goal: string; sections: LandingSection[] }
+```
+
+- `kind` comes from `SECTIONS`. No new vocabulary.
+- `criterio.md` gains "The landing": the outline, in order, each section with its job and references.
+- New tool `set_outline`. It is a plan, not a decision, so it writes directly and the app can edit it. A `doc` part is rejected: other tools need structure.
+- `record_learning` gains `section`. `list_references` gains a `section` filter from the tags that exist.
+- Decided areas stay rules. A first build does not wait for 8 areas. Logo and iconography can stay open on a landing.
+- No `page` entity. A project is one criterio, and a setup can sit in many places: several repos can connect to the same project, or a person copies the setup. Decided 2026-11-04.
+- The outline describes the current landing. A second landing replaces it. Learnings stay, because they key on `kind` (hero, pricing), not on a page. Comments keep their `url`.
+
+### 5. Memory
+
+- `briefPrompt` callers also get `learned`, through one helper.
+- The "Starting questions" block becomes editable in place, through a server action on `saveAnswer`. Delete `BriefPanel.tsx` and its strings only after that block ships. Today no surface in the app shows those questions.
+- `ProjectStart` keeps its one question, so a person with no agent can still start. Not firm. Look again after the first stranger test.
+- New prompt `distill_learnings` turns repeated learnings into proposals, at phase 7.
+
+### 6. Check: a landing measured on a real URL
+
+This is the retention engine. It also runs on Criterio's servers, so it is something to charge for.
+
+New tool `check_landing(project, url)`:
+
+1. Opens the URL with `withPage`, at phone and desktop widths. Public URLs and previews only. Goes through `lib/egress-proxy.ts`.
+2. Measures facts: first-screen text and H1, primary actions and their count, sections found, colours and fonts outside the brand, contrast of the headline and the action, page weight.
+3. Returns facts, screenshots, and the rules with ids (`color-no-gradients`) and the outline.
+4. The agent's model judges against the rules. Criterio does not call a model.
+
+Landing rules on top of the project's: one primary action, the action visible on the first screen at phone width, the headline matches `first-seconds`, every claim traces to `proof`.
+
+- A breach comes back with its rule id and goes to the agent to fix.
+- For localhost, the person's machine runs the same measure as a script in the plugin, as `bring-brand` does.
+- Then a GitHub Action can run it on previews. Later, not in this plan.
+
+### 7. Copy: an add-on inside criterio.md
+
+Copy decides a landing, so it travels in the file, on by default.
+
+- New skill `copy` in `MD_SKILLS`, text in `lib/md-skills-more.ts`, section "Write the copy". `skills` needs a default. Today every skill starts off.
+- Project half: Voice, `audience`, `why-us`, `proof`, `never-say`, voice learnings, and the outline's jobs. `skillSections` must also get the brief.
+- Craft half: read the real text first, write section by section against its job, then run the `no-ai-slop` rules, which sit inside this section.
+- Never invent a claim, a figure or a quote. A claim with no `proof` is left out and reported.
+- `copy` replaces `microcopy` and `no-ai-slop` in the file. Buttons, errors and forms from `microcopy` move into it.
+- A correction becomes `record_learning` with `area: "voice"` and its `section`.
+- `review_against_criterio` reads this section. `npm run skills:build` writes `skills/copy/SKILL.md`.
+- Check that the text still matches Peter Yang's MIT source. Say "adapted", as today.
+
+### 8. Comments: through the browser extension
+
+Decided 2026-11-04. No script in client repos. This replaces the dev script idea.
+
+The extension already has what a script would have to build: a signed-in person (`crit_` key in `chrome.storage.local`), a project picker, `activeTab`, `scripting` and `captureVisibleTab`.
+
+- **Flow:** the person presses the extension on a tab, picks "Comment", picks an element, writes. The note saves with a screenshot.
+- **Where it works:** localhost, previews and live sites, with the same flow.
+- **Injection:** on click only, through `activeTab` and `chrome.scripting`, the way `import.js` injects its collectors. Nothing runs on a page until the person asks.
+- **Section:** the picker offers the outline's sections and preselects the one the element sits in. A comment on the hero stays on the hero when selectors change.
+- **Picker:** a new file `extension/chrome/comment-pick.js`, framework-free, its UI in a shadow root. Keeps element, path, selected text and viewport.
+- **Project:** the popup's picker, remembered per host in `chrome.storage.local`.
+- **Write:** new `POST /api/ext/v1/comments`, into the same `addAreaComment`, signed `via: "Extension"`, with a probe in `tests/isolation/`.
+- **Setup:** the agent's only step is to give the install link if the person wants to comment on pages. It edits nothing in the repo.
+
+Prerequisite for anyone outside the team: publish in the Chrome Web Store (`extension/STORE.md`) and ship a Safari version. Today the install is a hand-loaded zip for Chrome that does not update itself. The repo has no Safari build yet. It needs a Safari Web Extension target, and `content.js`, `captureVisibleTab` and the key storage need a test there.
+
+First check, before any picker work: confirm that `activeTab` plus `chrome.scripting` work on `http://localhost:3000` in the packed build. `build.mjs` removes the localhost entries from that build. Expected to work (guess, not run).
+
+Rejected: a dev script (`@criterio/dev`). It needs a package, one snippet per stack, an origin list, a scoped token table, a connect page and CORS on a public endpoint, and it puts third-party code in client repos. Come back to it only if clients refuse to install an extension.
+
+Comments need a Criterio account, for now. No guests.
+
+**Data for comments.** Extend `AreaAbout` in `lib/area-comments.ts`:
+
+```ts
+| { page: { url: string; section?: string; selector: string; text?: string; viewport?: string; shot?: string; state: "open" | "resolved" } }
+```
+
+`"page"` joins `PARTS` and the database check. Thread, email and replies do not change. New tools: `list_comments` (open by default, filter by section) and `resolve_comment`, with one line on what changed. An agent resolves alone, because a comment changes no decision. Loose comments stay out of the file.
+
+**What waits.** The `guide` read gains a server-written block: open proposals, open comments, open questions, last check.
+
+### 9. Tino: the favicon, ears only, no voice
+
+Decided 2026-11-04. Tino is the favicon drawing. The agent does not speak as Tino. No persona in any prompt.
+
+- **Connector icon:** done. `serverInfo` serves `/app-icon-512.png`, which is Tino. Each client decides whether to show it.
+- **In the chat:** the drawing below, generated from `app/icon.png` at 24 columns. `setup_project` tells the agent to print it once, verbatim, in a code block, at the start of the setup.
+- **Generate, do not hand-copy:** a script writes the block from `app/icon.png`, so it follows the favicon if the favicon changes. The script must keep the visor's lower edge straight. The plain downsample leaves a gap in that row.
+- **Test in phase 1:** a model can distort the block when it retypes it, and proportional fonts break it outside a code block. Check Claude Code, Claude and ChatGPT. If a client garbles it, drop it there. The icon stays.
+- **Extension:** the page-comment control carries `TinoMark`.
+
+```
+            ▄
+     █▄    ▄██
+    ████▄  ████
+    █████ █████
+     ████████████▄▄
+   ▄████████████████▄
+  ███████████▀▀▀▀▀▀▀▀█
+ ████████████▄▄▄▄▄▄▄▄██
+ ██████████████████████
+ ▀████████████████████▀
+   ▀████████████████▀
+```
+
+**Motion.** Only the ears move. The visor stays still. Decided 2026-11-04, for the agent surfaces. It stops under reduced motion.
+
+- **Chat text cannot move.** The block above stays still.
+- **Chat clients:** an MCP App. A new tool `start_setup` carries a `ui://` resource with the favicon as inline SVG, ears in CSS. The client draws it in a sandboxed frame. A client without MCP Apps shows the tool's text and the static block. Sources say Claude and ChatGPT support it, Cursor is unclear. All are secondary, so read the spec at modelcontextprotocol.io first.
+- **`start_setup` passes the rule** "a new tool only for a flow a prompt cannot tell": a prompt cannot show UI. It also gives clients that hide prompts one entry point.
+- **Agent's terminal:** static. An agent's shell output is captured, so frames may not reach the person (guess, test in Claude Code).
+- **Person's terminal:** `proto/tino.mjs` moves the ears in repeated wiggles, 2 wiggles per loop for 3 loops, then restores the cursor. It prints still when output is not a terminal. Open: use it in `npx criterio`.
+
+Rejected: an image in a tool or prompt result. It reaches the model and may not reach the person (guess).
+
+### 10. Trim to landing pages
+
+Decided 2026-11-04.
+
+- **Remove from `MD_SKILLS`:** `logo-svg`, `iso-figure`, `icons`. `microcopy` and `no-ai-slop` fold into `copy`.
+- **Keep:** `fonts`, `color-tokens`, `grid`, `gsap`, `transitions`, `images`, `no-ui-slop`, `a11y`, `tailwind`, plus `bring-brand`.
+- Delete their folders in `skills/`, their text in `lib/md-skills-more.ts`, their lines in `lib/area-skills.ts`, and update the marketing skills page. No users yet, so no migration.
+- **Examples:** keep only landing pages.
+
+## Order
+
+Each phase ships alone.
+
+0. **Prove it, with no code.** Run `eval:criterio` with and without the file, and have the team judge blind. Then build the team's next client landing by hand through today's tools. Note each stall. Stop and rethink if people cannot see a difference.
+1. **Setup with a payoff.** Two doors, resume, brand detection, `measure_site`, the `bring-brand` changes, the repo line, read first, answer source, 4 questions, picks, `setup_project`, the still Tino, learnings in the passes, editable answers, delete `BriefPanel`. `check:mcp` covers a full chat-driven setup.
+2. **Landing model and copy.** Trim the skills and examples first. Then outline, `set_outline`, sections on learnings, the `copy` add-on.
+3. **Install.** Claude Code plugin. `ConnectDialog` leads with it. Rewrite the marketing site and `skills/README.md` for landing pages before this reaches strangers. Test: a stranger, a new project, to a landing.
+4. **Check.** `check_landing`, the plugin's local measure, "What waits".
+5. **Comments.** Anchor and agent tools first, used through the app. Then the extension picker, the ext route and the Chrome Web Store.
+6. **Reach and delight.** `start_setup` with the moving ears, Safari, directories (Anthropic, then ChatGPT).
+7. **Promotion.** `distill_learnings`, once real learnings exist.
+
+Each phase updates `docs/design-system/` and uses `registrar-decision`. Phase 1 records the niche itself. The rule "no text of the criterio from a client" stays. `ResultView` stays out: Eric removed it, and the agent builds the page.
+
+## What to measure
+
+- Minutes from connect to the first hero, and to the full landing.
+- Share of people with a second session within 7 days.
+- Picks and learnings per project.
+- Breaches found and fixed per landing.
+- A second repo or landing connected to the same project.
+
+Clicks and installs are context only. Conversion of the landing itself is later, and is the natural next product question.
+
+## Risks
+
+- A read answer can be wrong. The one-time list is the guard.
+- Two heroes cost tokens and time. If it stalls in chat, build one and offer a second.
+- `check_landing` opens arbitrary URLs. It needs the egress proxy, the MCP rate limit and an isolation probe.
+- A landing behind a password cannot be checked from the server. The local measure covers it.
+- Selectors rot between builds. Section, text and screenshot keep a stale comment readable.
+- Safari may not match Chrome on injection and capture. Test before promising it.
+- Install friction for clients. Measure on the first real client.
+- Directory rules come mostly from secondary sources. Verify before phase 6.
+- A plugin runs as the person. Ship no hooks.
+
+## Pricing
+
+Alberto agreed 2026-11-04. Confirm with Eric. Charge for shared memory, people and checks. Stop leading with AI actions. `lib/plans.ts`, `marketing-site/src/plans.ts` and the plan texts change together, or `tests/marketing-site-copy.test.ts` fails. New figures are still to set.
+
+## Open questions
+
+- Plan figures, and how many checks each plan gets.
+- `npx criterio`: skip at first.
+- `ProjectStart`: look again after the first stranger test.

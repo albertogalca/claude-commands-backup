@@ -1,0 +1,83 @@
+{
+  "product": "EXAMPLE: Ledgerline",
+  "surface": "web",
+  "currency": "EUR",
+  "locale": "en-IE",
+  "taxIncluded": true,
+  "plans": [
+    {
+      "id": "free",
+      "name": "Free",
+      "period": "month",
+      "price": 0
+    },
+    {
+      "id": "pro-yearly",
+      "name": "Pro, yearly",
+      "period": "year",
+      "price": 144,
+      "default": true
+    },
+    {
+      "id": "pro-monthly",
+      "name": "Pro, monthly",
+      "period": "month",
+      "price": 15
+    }
+  ],
+  "offers": [],
+  "proof": [
+    {
+      "id": "rating",
+      "text": "EXAMPLE: 4.7",
+      "what": "EXAMPLE: App Store rating, 2,140 ratings, US store",
+      "source": "EXAMPLE: https://apps.apple.com/us/app/id0000000000",
+      "date": "2026-11-13"
+    }
+  ],
+  "rivals": [
+    {
+      "name": "EXAMPLE: Rival Pro, yearly",
+      "period": "year",
+      "price": 83.99,
+      "currency": "EUR",
+      "source": "EXAMPLE: the page you read it on, and the day"
+    }
+  ],
+  "offersExample": [
+    {
+      "id": "launch",
+      "plan": "pro-yearly",
+      "price": 108.0,
+      "ends": "2026-12-31",
+      "wasSince": "2026-09-01",
+      "reason": "EXAMPLE: launch price, the same for everyone until the date"
+    }
+  ],
+  "taxWord": "VAT",
+  "_fields": {
+    "plans": "id, name, period (week | month | quarter | half | year | once), price, trialDays, default (exactly one), unit (\"seat\" makes it per seat)",
+    "offers": "a lower price with a reason and an end: id, plan, price, ends (a date) or forWhom (\"first year\", \"students\"), wasSince (the day the usual price started), reason. Move offersExample here only if the offer is real.",
+    "proof": "anything that is a rating, a count, an award or a quote: id, text (the figure as shown), what, source (where anyone can check it), date. Empty if there is none: never invent one.",
+    "rivals": "what a buyer would compare with: name, period, price, currency, source. A price in another currency is kept out of comparisons and off the screens.",
+    "taxIncluded": "web only: true if the prices include VAT or sales tax. taxWord: the word your buyers use (VAT, tax, GST).",
+    "why": "one sentence: why this price, against what",
+    "freeLine": "what stays free, and where the wall is: the biggest pricing decision",
+    "costPerUser": "what one user costs you a month (AI calls, storage), or null",
+    "test": "the A/B pair to run first",
+    "confirm": "what the owner must say yes to"
+  },
+  "why": "EXAMPLE: one sentence a founder could repeat: why this number, against what",
+  "freeLine": {
+    "free": "EXAMPLE: what anyone gets without paying",
+    "wall": "EXAMPLE: the moment they reach for something paid"
+  },
+  "costPerUser": null,
+  "test": {
+    "a": "EXAMPLE: the price or plan set you ship",
+    "b": "EXAMPLE: the one change you test against it"
+  },
+  "confirm": [
+    "EXAMPLE: anything the owner must say yes to (a new plan, a price change)"
+  ]
+}
