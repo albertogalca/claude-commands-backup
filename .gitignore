@@ -44,3 +44,16 @@ agents-archive/
 .cache
 skill-usage.jsonl
 skills/aso-appstore-screenshots/
+
+# local state, caches and secrets (never back up)
+daemon/
+jobs/
+.caveman-*
+.last-cleanup
+.last-update-result.json
+settings.json.bak*
+orca-agent-view.json
+skills/synced/
+node_modules/
+__pycache__/
+*.pyc
